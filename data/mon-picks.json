@@ -923,6 +923,65 @@
       10,
       15,
       18
+    ],
+    "missedOut": [
+      34
+    ]
+  },
+  "7 Dec 26": {
+    "thread": "1a2309ff1cb016e6",
+    "cutoff": "2026-12-01T18:00:00.000Z",
+    "signups": [
+      26,
+      12,
+      11,
+      17,
+      16,
+      10,
+      15,
+      22,
+      18,
+      32
+    ],
+    "suggested": {
+      "picked": [
+        26,
+        12,
+        11,
+        17,
+        16,
+        10,
+        15,
+        22,
+        18,
+        32
+      ],
+      "reserves": []
+    },
+    "reasons": {
+      "10": "on time: head start 1h (regular) → 08:16, 8/8, 23/26, 39/52 (78%)",
+      "11": "on time: head start 1h (regular) → 07:02, 7/8, 17/26, 37/52 (72%)",
+      "12": "on time: head start 1h (regular) → 07:02, 8/8, 25/26, 51/52 (98%)",
+      "15": "on time: 3/8, 7/26, 31/52 (50%)",
+      "16": "on time: head start 1h (regular) → 07:47, 8/8, 22/26, 45/52 (85%)",
+      "17": "on time: head start 1h (regular) → 07:02, 7/8, 20/26, 38/52 (70%)",
+      "18": "on time: 4/8, 9/26, 17/52 (38%)",
+      "22": "on time: 5/8, 12/26, 30/52 (58%)",
+      "26": "on time: head start 2h (regular + missed out 9 Nov 26) → 06:29, 6/8, 17/26, 39/52 (74%)",
+      "32": "on time: 5/8, 13/26, 21/52 (41%)"
+    },
+    "guests": [],
+    "log": [
+      "Tue 1 Dec, 08:02  + John Stirling  [organiser]",
+      "Tue 1 Dec, 08:02  + Rob Saunders  [reply]",
+      "Tue 1 Dec, 08:02  + Michael Scott  [reply]",
+      "Tue 1 Dec, 08:29  + Steve Hughes  [reply]",
+      "Tue 1 Dec, 08:30  + Mark Sutton  [reply]",
+      "Tue 1 Dec, 08:32  + Alasdair Barnett  [reply]",
+      "Tue 1 Dec, 08:47  + Richard Dexter  [reply]",
+      "Tue 1 Dec, 08:49  + Eugene  [reply]",
+      "Tue 1 Dec, 09:16  + Andy Rutter  [reply]",
+      "Tue 1 Dec, 14:03  + Ciaran McAleer  [reply]"
     ]
   }
 }

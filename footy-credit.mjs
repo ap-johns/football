@@ -855,6 +855,7 @@ const PICK = {
   regularHeadStart: { minRate: 0.6, minutes: 60 },
   missedHeadStart: 60,     // missed out within priority weeks, priority already used
   organiserEmail: 'thejgs@gmail.com',
+  ignoreEmails: ['thejgs231@gmail.com'],   // John's test account
   playerRows: [10, 40],
 };
 
@@ -1006,6 +1007,7 @@ function parseSignups(messages, players) {
   };
 
   messages.forEach((m, idx) => {
+    if (PICK.ignoreEmails.includes(m.fromEmail)) return;
     const isOrganiser = m.fromEmail === PICK.organiserEmail;
     const player = findPlayer(players, { email: m.fromEmail, name: m.fromName });
 

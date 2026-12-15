@@ -30,6 +30,8 @@ Otherwise:
 3. Show John:
    - the ranked sign-ups with tier, reason and attendance, and the 10 / 11 line,
    - the "Could not interpret" lines, so he can check them by eye,
+   - the "Owed but not replied yet" lines, prominently: anyone still owed priority
+     who hasn't signed up. John may wait for them before finalising the list,
    - the "Tally to paste" lines (John is listed first in whichever line he's in;
      that's display only, the rule ranks him like anyone else),
    - any "FLAG" line saying the rule leaves John out. Make it prominent; whether

@@ -1255,6 +1255,18 @@ async function pick(mode, args) {
     const flag = e.late ? '  LATE' : '';
     console.log(`${marker}  ${String(i + 1).padStart(2)}. ${e.p.name.padEnd(20)} ${(e.late && e.tier !== 4 ? 'late' : tierName[e.tier]).padEnd(12)} ${fmtTime(e.s.at)}${flag}   ${e.reason}`);
   });
+  // Owed players who haven't replied: an on-time reply would put them in the top
+  // group, so it may be worth waiting before finalising the list.
+  const owedSilent = [...owedFrom.entries()].filter(([row]) => !signups.has(row) && byRow.has(row));
+  if (owedSilent.length) {
+    console.log('\nOwed but not replied yet (an on-time reply goes straight into the owed group):');
+    owedSilent.sort(([, a], [, b]) => (a.ago || 0) - (b.ago || 0)).forEach(([row, o]) => {
+      const p = byRow.get(row);
+      const left = o.manual ? 'priority given by John'
+        : `missed out ${o.date}, priority ${o.weeks} wk${o.weeks > 1 ? 's' : ''}${o.ago === o.weeks ? ', last week it applies' : ''}`;
+      console.log(`  ${p.name.padEnd(20)} ${left}, ${attendanceText(att.get(row) || [])}`);
+    });
+  }
   if (verbose) {
     console.log('\nParse log:');
     notes.forEach(n => console.log(`  ${n}`));

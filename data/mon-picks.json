@@ -994,7 +994,8 @@
       10,
       28,
       35
-    ]
+    ],
+    "missedOut": []
   },
   "14 Dec 26": {
     "actual": [
@@ -1009,6 +1010,73 @@
       15,
       32
     ],
-    "thread": "1a254a7195d7cc69"
+    "thread": "1a254a7195d7cc69",
+    "missedOut": [
+      10,
+      17,
+      35,
+      21
+    ]
+  },
+  "21 Dec 26": {
+    "thread": "1a278b47d28003b7",
+    "cutoff": "2026-12-15T18:00:00.000Z",
+    "signups": [
+      21,
+      10,
+      35,
+      27,
+      12,
+      16,
+      26,
+      15,
+      22,
+      25,
+      19
+    ],
+    "suggested": {
+      "picked": [
+        21,
+        10,
+        35,
+        27,
+        12,
+        16,
+        26,
+        15,
+        22,
+        25
+      ],
+      "reserves": [
+        19
+      ]
+    },
+    "reasons": {
+      "10": "owed: missed out 14 Dec 26 (priority 4 wks), 8/8, 24/26, 39/52 (80%)",
+      "12": "on time: head start 1h (regular) → 06:57, 8/8, 25/26, 51/52 (98%)",
+      "15": "on time: 5/8, 8/26, 32/52 (52%)",
+      "16": "on time: head start 1h (regular) → 07:12, 8/8, 22/26, 45/52 (86%)",
+      "19": "on time: 0/8, 4/26, 4/52 (7%)",
+      "21": "owed: missed out 14 Dec 26 (priority 2 wks), 3/8, 14/26, 28/52 (49%)",
+      "22": "on time: 4/8, 13/26, 30/52 (57%)",
+      "25": "on time: 2/8, 6/26, 13/52 (20%)",
+      "26": "on time: head start 1h (regular) → 07:29, 6/8, 18/26, 41/52 (76%)",
+      "27": "on time: head start 2h (regular + missed out 23 Nov 26) → 05:59, 5/8, 16/26, 34/52 (62%)",
+      "35": "owed: missed out 14 Dec 26 (priority 3 wks), 5/8, 12/26, 22/52 (50%)"
+    },
+    "guests": [],
+    "log": [
+      "Tue 15 Dec, 07:57  + John Stirling  [organiser]",
+      "Tue 15 Dec, 07:57  + Alex L  [reply]",
+      "Tue 15 Dec, 07:58  + Mark Sutton  [reply]",
+      "Tue 15 Dec, 07:59  + Andy W  [reply]",
+      "Tue 15 Dec, 08:00  + Andy Rutter  [reply]",
+      "Tue 15 Dec, 08:02  + Hossam  [reply]",
+      "Tue 15 Dec, 08:12  + Richard Dexter  [reply]",
+      "Tue 15 Dec, 08:16  + Alasdair Barnett  [reply]",
+      "Tue 15 Dec, 08:19  + Ruban  [reply]",
+      "Tue 15 Dec, 08:22  + Alex S  [reply]",
+      "Tue 15 Dec, 08:29  + Steve Hughes  [reply]"
+    ]
   }
 }

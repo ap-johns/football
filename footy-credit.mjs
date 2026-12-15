@@ -954,7 +954,7 @@ function classifyReply(lines) {
   if (/reacted via gmail/.test(s)) return 'ignore';
   if (/\b(sorry|drop|pull(ing)? out|can'?t|cannot|unable|away|sit this one out|not available|have to miss)\b/.test(s)) return 'drop';
   if (/\b(reserve|bench|waiting list|if (you are|you're) short|if short|standby|sub if needed)\b/.test(s)) return 'reserve';
-  if (/(\byes\b|\byep\b|\byeah\b|\bin please\b|\bi'?m in\b|\bcount me in\b|\+1|\bavailable\b|love to play|\bplease\b|^in\b|\bin\b.*\bfor\b)/.test(s)) return 'yes';
+  if (/(\byes\b|\byep\b|\byeah\b|\bin please\b|\bi'?m in\b|\bcount me in\b|\+1|\bavailable\b|love to play|\bcan (play|make it)\b|\bplease\b|^in\b|\bin\b.*\bfor\b)/.test(s)) return 'yes';
   return 'unknown';
 }
 

@@ -1414,8 +1414,8 @@ const pounds = minor => `£${(minor / 100).toFixed(2)}`;
 // "FRI", "MON", "FRI 20 MON 30", "fri £20 / mon £30". Returns [{ day, minor|null }] or null.
 function parseReference(ref) {
   const r = (ref || '').toLowerCase();
-  const parts = [...r.matchAll(/\b(fri|friday|mon|monday)\b\s*[:=]?\s*£?\s*(\d+(?:\.\d{1,2})?)?/g)]
-    .map(m => ({ day: m[1].slice(0, 3), minor: m[2] ? Math.round(Number(m[2]) * 100) : null }));
+  const parts = [...r.matchAll(/\b(fri|friday|mon|monday|mnf)\b\s*[:=]?\s*£?\s*(\d+(?:\.\d{1,2})?)?/g)]
+    .map(m => ({ day: m[1] === "mnf" ? "mon" : m[1].slice(0, 3), minor: m[2] ? Math.round(Number(m[2]) * 100) : null }));
   return parts.length ? parts : null;
 }
 
@@ -1426,12 +1426,25 @@ function matchPayer(name, players, learned, day) {
   if (learned[n]?.[day]) return { rows: [learned[n][day]], how: 'learned' };
   const exact = players.filter(p => p.aliases.map(normName).includes(n) || normName(p.name) === n);
   if (exact.length) return { rows: exact.map(p => p.row), how: 'name' };
-  const toks = n.split(' ').filter(t => t.length > 1 && !['mr', 'mrs', 'ms', 'dr'].includes(t));
+  // Bank names come as "HUGHES SJ", "LUKE H", "HARNW J", "WINNARD S&A": tokens may be
+  // initials, a cut-off surname, or a couple joined with &.
+  const toks = n.replace(/&/g, ' ').split(' ').filter(t => t && !['mr', 'mrs', 'ms', 'dr'].includes(t));
+  const fits = (first, last) =>
+    // surname (or a cut-off of it, 4+ letters) plus a first-name initial
+    toks.some((t, i) => (t === last || t.length >= 4 && last.startsWith(t))
+      && toks.some((u, j) => j !== i && u[0] === first[0]))
+    // or full first name plus surname initial
+    || (toks.includes(first) && toks.some(t => t.length === 1 && t === last[0]));
   const hits = players.filter(p => {
-    const pt = normName(p.name).split(' ');
-    if (pt.length === 1) return toks.includes(pt[0]);
-    const [first, last] = [pt[0], pt[pt.length - 1]];
-    return toks.includes(last) && toks.some(t => t[0] === first[0]);
+    const variants = [p.name, ...p.aliases].map(normName).filter(a => a && !a.includes('@'));
+    return variants.some(v => {
+      const pt = v.split(' ');
+      if (pt.length === 1) return pt[0].length >= 4 && toks.includes(pt[0]) && v === normName(p.name);
+      const [first, last] = [pt[0], pt[pt.length - 1]];
+      // "Alex L": full first name plus a surname starting with that letter
+      if (last.length === 1) return first.length >= 3 && toks.includes(first) && toks.some(t => t !== first && t[0] === last);
+      return last.length >= 3 ? fits(first, last) : false;
+    });
   });
   return { rows: hits.map(p => p.row), how: hits.length === 1 ? 'guess' : hits.length ? 'ambiguous' : 'none' };
 }

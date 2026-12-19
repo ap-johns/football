@@ -1378,6 +1378,259 @@ function pickReport(mode) {
 
 // ─── CLI ───────────────────────────────────────────────────────────────────────
 
+// ─── Payments (Starling, read-only) ───────────────────────────────────────────
+// `payments` lists incoming transfers not yet handled and suggests who paid and for
+// which day. Nothing touches the sheet until John confirms and `payments apply` runs.
+// Token, handled-transfer state and learned payer names live in ~/.config/footy,
+// never in the repo.
+
+const FOOTY_DIR = path.join(os.homedir(), '.config', 'footy');
+const STARLING_TOKEN = path.join(FOOTY_DIR, 'starling-token');
+const PAY_STATE = path.join(FOOTY_DIR, 'payments-state.json');
+const PAYERS = path.join(FOOTY_DIR, 'payers.json');   // payer name -> { mon: row } / { fri: row }
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
+}
+
+async function starling(pathname) {
+  let token;
+  try { token = fs.readFileSync(STARLING_TOKEN, 'utf8').trim(); }
+  catch { throw new Error(`No Starling token at ${STARLING_TOKEN}`); }
+  const res = await fetch(`https://api.starlingbank.com${pathname}`, {
+    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+  });
+  if (!res.ok) throw new Error(`Starling ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  return res.json();
+}
+
+const normName = s => (s || '').toLowerCase().replace(/[^a-z0-9& ]+/g, ' ').replace(/\s+/g, ' ').trim();
+const pounds = minor => `£${(minor / 100).toFixed(2)}`;
+
+// "FRI", "MON", "FRI 20 MON 30", "fri £20 / mon £30". Returns [{ day, minor|null }] or null.
+function parseReference(ref) {
+  const r = (ref || '').toLowerCase();
+  const parts = [...r.matchAll(/\b(fri|friday|mon|monday)\b\s*[:=]?\s*£?\s*(\d+(?:\.\d{1,2})?)?/g)]
+    .map(m => ({ day: m[1].slice(0, 3), minor: m[2] ? Math.round(Number(m[2]) * 100) : null }));
+  return parts.length ? parts : null;
+}
+
+// Candidate players for a payer name: learned name first, then aliases, then
+// surname + first initial, then a single distinctive name.
+function matchPayer(name, players, learned, day) {
+  const n = normName(name);
+  if (learned[n]?.[day]) return { rows: [learned[n][day]], how: 'learned' };
+  const exact = players.filter(p => p.aliases.map(normName).includes(n) || normName(p.name) === n);
+  if (exact.length) return { rows: exact.map(p => p.row), how: 'name' };
+  const toks = n.split(' ').filter(t => t.length > 1 && !['mr', 'mrs', 'ms', 'dr'].includes(t));
+  const hits = players.filter(p => {
+    const pt = normName(p.name).split(' ');
+    if (pt.length === 1) return toks.includes(pt[0]);
+    const [first, last] = [pt[0], pt[pt.length - 1]];
+    return toks.includes(last) && toks.some(t => t[0] === first[0]);
+  });
+  return { rows: hits.map(p => p.row), how: hits.length === 1 ? 'guess' : hits.length ? 'ambiguous' : 'none' };
+}
+
+// Player named in the payment reference ("STEVE H KK MONDAY", "EUGENEK"). The
+// organiser is skipped: people often put John's name as the reference.
+function matchReference(ref, players) {
+  const r = ' ' + normName(ref) + ' ';
+  const squashed = r.replace(/ /g, '');
+  const org = p => p.aliases.includes(PICK.organiserEmail) || /stirling/i.test(p.name);
+  const hits = players.filter(p => !org(p)).filter(p => {
+    const names = [...p.aliases, p.name].map(normName).filter(a => a && !a.includes('@') && a.length >= 3);
+    return names.some(a => r.includes(` ${a} `) || (a.length >= 5 && squashed.startsWith(a.replace(/ /g, ''))));
+  });
+  return hits.length === 1 ? hits[0].row : null;
+}
+
+async function sheetPlayers(mode) {
+  if (mode === 'mon') return loadPlayers('mon');
+  const { spreadsheetId } = CONFIG.fri;
+  const data = await gFetch(`https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/Credit!A10:A42`);
+  return (data.values || []).map((r, i) => ({ row: i + 10, name: (r[0] || '').trim() }))
+    .filter(p => p.name && !/slush/i.test(p.name)).map(p => ({ ...p, aliases: [p.name.toLowerCase()] }));
+}
+
+async function payments(args) {
+  if (args[0] === 'apply') return paymentsApply(args.slice(1));
+  if (args[0] === 'ignore') return paymentsMark(args.slice(1), 'ignored');
+  const showAll = args.includes('--all');
+  const days = args.includes('--days') ? Number(args[args.indexOf('--days') + 1]) : null;
+
+  const state = readJson(PAY_STATE, { handled: {} });
+  const learned = readJson(PAYERS, {});
+  const since = days ? new Date(Date.now() - days * 864e5)
+    : state.lastChecked ? new Date(new Date(state.lastChecked) - 14 * 864e5) : new Date(Date.now() - 14 * 864e5);
+  const now = new Date();
+
+  const { accounts } = await starling('/api/v2/accounts');
+  const acc = accounts.find(a => a.accountType === 'PRIMARY') || accounts[0];
+  const feed = await starling(`/api/v2/feed/account/${acc.accountUid}/category/${acc.defaultCategory}/transactions-between`
+    + `?minTransactionTimestamp=${since.toISOString()}&maxTransactionTimestamp=${now.toISOString()}`);
+  const incoming = (feed.feedItems || [])
+    .filter(f => f.direction === 'IN' && f.status !== 'DECLINED' && f.status !== 'REVERSED')
+    .filter(f => !['INTERNAL_TRANSFER', 'INTEREST_PAYMENT'].includes(f.source))
+    .filter(f => !state.handled[f.feedItemUid])
+    .sort((a, b) => new Date(a.transactionTime) - new Date(b.transactionTime));
+
+  const players = { mon: await sheetPlayers('mon'), fri: await sheetPlayers('fri') };
+  const byRow = { mon: new Map(players.mon.map(p => [p.row, p])), fri: new Map(players.fri.map(p => [p.row, p])) };
+  const sessions = {}, recentCollected = {};
+  for (const m of ['mon', 'fri']) {
+    const cols = (await sessionColumns(m)).slice(0, 3);
+    sessions[m] = cols[0];
+    // Collected (column after Played) for the last 3 sessions, to spot payments
+    // already entered by hand.
+    const ranges = cols.map(c => `ranges=${encodeURIComponent(`Credit!${colIdx2Letter(c.col + 1)}10:${colIdx2Letter(c.col + 1)}42`)}`).join('&');
+    const got = await gFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG[m].spreadsheetId}/values:batchGet?${ranges}&valueRenderOption=UNFORMATTED_VALUE`);
+    recentCollected[m] = new Map();
+    (got.valueRanges || []).forEach((vr, i) => (vr.values || []).forEach((v, j) => {
+      const amt = Number(v?.[0]);
+      if (amt) {
+        const row = j + 10;
+        recentCollected[m].set(row, [...(recentCollected[m].get(row) || []), `£${amt.toFixed(2)} on ${cols[i].date}`]);
+      }
+    }));
+  }
+
+  console.log(`\nIncoming transfers not yet handled, since ${fmtTime(since)}:`);
+  if (!incoming.length) console.log('  (none)');
+  const pending = [], hidden = [];
+  incoming.forEach((f, i) => {
+    const n = i + 1;
+    const minor = f.amount.minorUnits;
+    const ref = f.reference || '';
+    const parts = parseReference(ref) || [{ day: 'mon', minor: null }];
+    const explicit = !!parseReference(ref);
+    const known = parts.filter(p => p.minor != null).reduce((s, p) => s + p.minor, 0);
+    const open = parts.filter(p => p.minor == null);
+    if (open.length === 1) open[0].minor = minor - known;
+    const splitOk = parts.every(p => p.minor != null && p.minor > 0) && parts.reduce((s, p) => s + p.minor, 0) === minor;
+
+    const lines = [];
+    const allocs = [];
+    parts.forEach(p => {
+      let m = matchPayer(f.counterPartyName, players[p.day], learned, p.day);
+      if (m.how === 'none' || m.how === 'ambiguous') {
+        const r = matchReference(ref, players[p.day]);
+        if (r) m = { rows: [r], how: 'reference' };
+      }
+      const who = m.rows.map(r => `${byRow[p.day].get(r)?.name} (row ${r})`).join(' or ') || 'no player match';
+      const note = { learned: '', name: '', guess: ', name guessed', reference: ', from the reference', ambiguous: ', AMBIGUOUS', none: '' }[m.how];
+      lines.push(`${p.day === 'fri' ? 'Fri' : 'Mon'} ${p.minor != null ? pounds(p.minor) : '?'} → ${who}${note}`);
+      if (m.rows.length === 1 && p.minor != null) allocs.push({ day: p.day, row: m.rows[0], minor: p.minor });
+    });
+    const flags = [];
+    if (!explicit) flags.push('no FRI/MON reference: assumed Monday, could be something else');
+    if (!splitOk) flags.push(`split doesn't add up to ${pounds(minor)}`);
+    if (parts.some(p => p.day === 'fri')) flags.push('Friday money should go to Patrick');
+    if (f.status !== 'SETTLED') flags.push(`status ${f.status}`);
+    allocs.forEach(a => {
+      const prev = recentCollected[a.day].get(a.row);
+      if (prev) flags.push(`${a.day === 'fri' ? 'Fri' : 'Mon'} Collected already has ${prev.join(', ')}: entered by hand already?`);
+    });
+    const ready = splitOk && allocs.length === parts.length;
+
+    const footyish = explicit || allocs.length > 0 || /foot|kk|5.?a.?side/i.test(ref);
+    pending.push({ n, uid: f.feedItemUid, at: f.transactionTime, minor, payer: f.counterPartyName, ref, suggested: ready ? allocs : null });
+    if (!footyish && !showAll) { hidden.push(n); return; }
+    console.log(`\n  #${n}  ${fmtTime(new Date(f.transactionTime))}  ${pounds(minor)}  from "${f.counterPartyName}"  ref "${ref}"`);
+    lines.forEach(l => console.log(`        ${l}`));
+    flags.forEach(fl => console.log(`        ! ${fl}`));
+    console.log(`        suggested: ${ready ? allocs.map(a => `${a.day}:${a.row}:${(a.minor / 100).toFixed(2)}`).join(',') : '(needs a decision)'}`);
+  });
+  if (hidden.length) console.log(`\n  ${hidden.length} other incoming transfer(s) hidden: no player match and no footy reference (#${hidden.join(', #')}). Show with --all.`);
+
+  for (const m of ['mon', 'fri']) console.log(`\nApply would add to ${m === 'mon' ? 'Monday' : 'Friday'} Collected for ${sessions[m]?.date} (latest played session).`);
+  console.log('\nNothing written. To record, after John confirms:');
+  console.log('  node footy-credit.mjs mon payments apply 1,3            (use the suggestions)');
+  console.log('  node footy-credit.mjs mon payments apply 2=mon:15:20.00,fri:16:10.00   (override)');
+  console.log('  node footy-credit.mjs mon payments ignore 4,5           (not footy; stop showing)');
+  state.pending = pending;
+  state.lastListed = now.toISOString();
+  writeJson(PAY_STATE, state);
+}
+
+function paymentsMark(spec, status) {
+  const state = readJson(PAY_STATE, { handled: {} });
+  const nums = (spec[0] || '').split(',').map(Number).filter(Boolean);
+  for (const n of nums) {
+    const p = state.pending?.find(x => x.n === n);
+    if (!p) throw new Error(`#${n} isn't in the last listing; run payments again`);
+    state.handled[p.uid] = { status, at: p.at, minor: p.minor, payer: p.payer, ref: p.ref, marked: new Date().toISOString() };
+    console.log(`#${n} ${pounds(p.minor)} from "${p.payer}" marked ${status}`);
+  }
+  writeJson(PAY_STATE, state);
+}
+
+async function paymentsApply(spec) {
+  const state = readJson(PAY_STATE, { handled: {} });
+  const learned = readJson(PAYERS, {});
+  const items = (spec.join(' ').match(/\d+(=[^\s]+?)?(?=,\d+(=|,|$)|\s|$)/g) || []);
+  if (!items.length) throw new Error('Nothing to apply, e.g. payments apply 1,3 or 2=mon:15:20.00');
+
+  // Work out every write first, then check the cells, then write.
+  const plan = [];
+  for (const it of items) {
+    const [nStr, override] = it.split('=');
+    const p = state.pending?.find(x => x.n === Number(nStr));
+    if (!p) throw new Error(`#${nStr} isn't in the last listing; run payments again`);
+    if (state.handled[p.uid]) throw new Error(`#${nStr} already handled`);
+    const allocs = override
+      ? override.split(',').map(a => { const [day, row, amt] = a.split(':'); return { day, row: Number(row), minor: Math.round(Number(amt) * 100) }; })
+      : p.suggested;
+    if (!allocs) throw new Error(`#${nStr} has no suggestion; give it as ${nStr}=mon:<row>:<amount>`);
+    if (allocs.some(a => !['mon', 'fri'].includes(a.day) || !a.row || !(a.minor > 0))) throw new Error(`#${nStr}: bad allocation "${override}"`);
+    if (allocs.reduce((s, a) => s + a.minor, 0) !== p.minor) throw new Error(`#${nStr}: allocations don't add up to ${pounds(p.minor)}`);
+    plan.push({ p, allocs });
+  }
+
+  const target = {};
+  for (const day of new Set(plan.flatMap(x => x.allocs.map(a => a.day)))) {
+    const s = (await sessionColumns(day))[0];
+    target[day] = { ...s, letter: colIdx2Letter(s.col + 1) };   // Collected is the column after Played
+  }
+  // Sum per cell, read current values, refuse formulas.
+  const cells = new Map();
+  plan.forEach(({ allocs }) => allocs.forEach(a => {
+    const key = `${a.day}:${a.row}`;
+    cells.set(key, (cells.get(key) || 0) + a.minor);
+  }));
+  const updates = { mon: [], fri: [] };
+  for (const [key, add] of cells) {
+    const [day, row] = key.split(':');
+    const range = `Credit!${target[day].letter}${row}`;
+    const cur = await gFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG[day].spreadsheetId}/values/${range}?valueRenderOption=FORMULA`);
+    const v = cur.values?.[0]?.[0];
+    if (typeof v === 'string' && v.startsWith('=')) throw new Error(`${day} ${range} holds a formula; not writing`);
+    const before = Number(v || 0);
+    const after = Math.round(before * 100 + add) / 100;
+    updates[day].push({ range, values: [[after]] });
+    console.log(`${day === 'mon' ? 'Mon' : 'Fri'} ${target[day].date} row ${row}: ${pounds(Math.round(before * 100))} + ${pounds(add)} = ${pounds(Math.round(after * 100))}`);
+  }
+  for (const day of ['mon', 'fri']) {
+    if (!updates[day].length) continue;
+    await gFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG[day].spreadsheetId}/values:batchUpdate`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ valueInputOption: 'USER_ENTERED', data: updates[day] }),
+    });
+  }
+  plan.forEach(({ p, allocs }) => {
+    state.handled[p.uid] = { status: 'applied', at: p.at, minor: p.minor, payer: p.payer, ref: p.ref, allocs, marked: new Date().toISOString() };
+    allocs.forEach(a => { learned[normName(p.payer)] = { ...learned[normName(p.payer)], [a.day]: a.row }; });
+  });
+  state.lastChecked = new Date().toISOString();
+  writeJson(PAY_STATE, state);
+  writeJson(PAYERS, learned);
+  console.log(`Applied ${plan.length} payment(s).`);
+}
+
 const [,, mode, command, ...args] = process.argv;
 
 // Mode-less commands handled first.
@@ -1404,6 +1657,7 @@ if (!mode || !command) {
   console.log('          write-played <r:v,...>, hide-old, read-sessions,');
   console.log('          build-email, send-preview, send-email, run-all <r:v,...>,');
   console.log('          pick [--cutoff "YYYY-MM-DD HH:MM"] [--no-save], pick-report (mon only)');
+  console.log('          payments [--days N] [--all] | payments apply <n,...|n=day:row:amount> | payments ignore <n,...>');
   process.exit(1);
 }
 
@@ -1430,6 +1684,7 @@ try {
     case 'run-all': await runAll(mode, args[0].split(',')); break;
     case 'pick': await pick(mode, args); break;
     case 'pick-report': pickReport(mode); break;
+    case 'payments': await payments(args); break;
     default: console.error(`Unknown command: ${command}`); process.exit(1);
   }
 } catch (e) {

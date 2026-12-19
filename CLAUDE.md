@@ -13,6 +13,7 @@ The workflows live in `.claude/commands/js/` and run as slash commands:
 | `/js:mon-credit` or "mon credit"      | `.claude/commands/js/mon-credit.md` |
 | `/js:mon-pick` or "mon pick"          | `.claude/commands/js/mon-pick.md`   |
 | `/js:mon-pick report` or "mon pick report" | same file, report branch       |
+| `/js:payments` or "payments"          | `.claude/commands/js/payments.md`   |
 
 When John types the plain phrase, follow the matching command file. Always use the
 local script, never a browser or the claude.ai versions of these skills.

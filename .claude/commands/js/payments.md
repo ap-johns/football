@@ -19,7 +19,9 @@ Arguments (may be empty): $ARGUMENTS
    - "Collected already has …": he may have entered it by hand already,
    - "no FRI/MON reference": assumed Monday, but could be non-footy,
    - "name guessed" / "from the reference" / "AMBIGUOUS" matches,
-   - "Friday money should go to Patrick".
+   - "Friday money: apply also takes £X off John": Friday money paid to John
+     credits the payer and debits John's own Friday row by the same amount, so
+     John can settle with Patrick later. This happens automatically on apply.
    Mention how many transfers were hidden as non-footy, but don't list their payers,
    references or amounts unless John asks (`--all`).
 
@@ -30,7 +32,8 @@ Arguments (may be empty): $ARGUMENTS
    - `node footy-credit.mjs mon payments ignore 4,5` for non-footy or already-entered
      payments, so they stop showing.
    `apply` adds to whatever is already in Collected for the latest played session,
-   and prints before + added = after for each cell.
+   and prints before + added = after for each cell. Add `--dry-run` to preview
+   without writing.
 
 Notes: Friday money should really be paid to Patrick (Paul organises, Patrick
 collects). References `FRI`, `MON` or `FRI 20 MON 30` split a payment; no reference

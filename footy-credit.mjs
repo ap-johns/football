@@ -1470,6 +1470,16 @@ async function sheetPlayers(mode) {
     .filter(p => p.name && !/slush/i.test(p.name)).map(p => ({ ...p, aliases: [p.name.toLowerCase()] }));
 }
 
+// Friday money is Patrick's, so when it lands in John's account John credits the
+// payer and debits himself on the Friday sheet by the same amount, settling with
+// Patrick later. John's Friday row, found by name.
+async function johnFriRow() {
+  const hits = (await sheetPlayers('fri')).filter(p => /stirling/i.test(p.name));
+  if (hits.length !== 1) throw new Error(`Can't find John's row on the Friday sheet (${hits.length} matches)`);
+  return hits[0].row;
+}
+const signedPounds = minor => (minor < 0 ? '-' : '') + pounds(Math.abs(minor));
+
 async function payments(args) {
   if (args[0] === 'apply') return paymentsApply(args.slice(1));
   if (args[0] === 'ignore') return paymentsMark(args.slice(1), 'ignored');
@@ -1494,6 +1504,7 @@ async function payments(args) {
 
   const players = { mon: await sheetPlayers('mon'), fri: await sheetPlayers('fri') };
   const byRow = { mon: new Map(players.mon.map(p => [p.row, p])), fri: new Map(players.fri.map(p => [p.row, p])) };
+  const johnRow = await johnFriRow();
   const sessions = {}, recentCollected = {};
   for (const m of ['mon', 'fri']) {
     const cols = (await sessionColumns(m)).slice(0, 3);
@@ -1542,7 +1553,9 @@ async function payments(args) {
     const flags = [];
     if (!explicit) flags.push('no FRI/MON reference: assumed Monday, could be something else');
     if (!splitOk) flags.push(`split doesn't add up to ${pounds(minor)}`);
-    if (parts.some(p => p.day === 'fri')) flags.push('Friday money should go to Patrick');
+    const friIn = allocs.filter(a => a.day === 'fri' && a.row !== johnRow).reduce((s, a) => s + a.minor, 0);
+    if (friIn) flags.push(`Friday money: apply also takes ${pounds(friIn)} off John (Fri row ${johnRow}) to settle with Patrick`);
+    else if (parts.some(p => p.day === 'fri')) flags.push('Friday money should go to Patrick');
     if (f.status !== 'SETTLED') flags.push(`status ${f.status}`);
     allocs.forEach(a => {
       const prev = recentCollected[a.day].get(a.row);
@@ -1583,6 +1596,8 @@ function paymentsMark(spec, status) {
 }
 
 async function paymentsApply(spec) {
+  const dry = spec.includes('--dry-run');
+  spec = spec.filter(a => a !== '--dry-run');
   const state = readJson(PAY_STATE, { handled: {} });
   const learned = readJson(PAYERS, {});
   const items = (spec.join(' ').match(/\d+(=[^\s]+?)?(?=,\d+(=|,|$)|\s|$)/g) || []);
@@ -1604,6 +1619,11 @@ async function paymentsApply(spec) {
     plan.push({ p, allocs });
   }
 
+  // Friday money into John's account: debit John's Friday row by the same amount.
+  const johnRow = plan.some(x => x.allocs.some(a => a.day === 'fri')) ? await johnFriRow() : null;
+  const contra = ({ allocs }) => allocs.filter(a => a.day === 'fri' && a.row !== johnRow)
+    .map(a => ({ day: 'fri', row: johnRow, minor: -a.minor }));
+
   const target = {};
   for (const day of new Set(plan.flatMap(x => x.allocs.map(a => a.day)))) {
     const s = (await sessionColumns(day))[0];
@@ -1611,7 +1631,7 @@ async function paymentsApply(spec) {
   }
   // Sum per cell, read current values, refuse formulas.
   const cells = new Map();
-  plan.forEach(({ allocs }) => allocs.forEach(a => {
+  plan.forEach(x => [...x.allocs, ...contra(x)].forEach(a => {
     const key = `${a.day}:${a.row}`;
     cells.set(key, (cells.get(key) || 0) + a.minor);
   }));
@@ -1625,8 +1645,9 @@ async function paymentsApply(spec) {
     const before = Number(v || 0);
     const after = Math.round(before * 100 + add) / 100;
     updates[day].push({ range, values: [[after]] });
-    console.log(`${day === 'mon' ? 'Mon' : 'Fri'} ${target[day].date} row ${row}: ${pounds(Math.round(before * 100))} + ${pounds(add)} = ${pounds(Math.round(after * 100))}`);
+    console.log(`${day === 'mon' ? 'Mon' : 'Fri'} ${target[day].date} row ${row}: ${signedPounds(Math.round(before * 100))} ${add < 0 ? '-' : '+'} ${pounds(Math.abs(add))} = ${signedPounds(Math.round(after * 100))}`);
   }
+  if (dry) { console.log('Dry run: nothing written.'); return; }
   for (const day of ['mon', 'fri']) {
     if (!updates[day].length) continue;
     await gFetch(`https://sheets.googleapis.com/v4/spreadsheets/${CONFIG[day].spreadsheetId}/values:batchUpdate`, {
@@ -1670,7 +1691,7 @@ if (!mode || !command) {
   console.log('          write-played <r:v,...>, hide-old, read-sessions,');
   console.log('          build-email, send-preview, send-email, run-all <r:v,...>,');
   console.log('          pick [--cutoff "YYYY-MM-DD HH:MM"] [--no-save], pick-report (mon only)');
-  console.log('          payments [--days N] [--all] | payments apply <n,...|n=day:row:amount> | payments ignore <n,...>');
+  console.log('          payments [--days N] [--all] | payments apply <n,...|n=day:row:amount> [--dry-run] | payments ignore <n,...>');
   process.exit(1);
 }
 

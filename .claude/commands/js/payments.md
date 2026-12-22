@@ -35,7 +35,21 @@ Arguments (may be empty): $ARGUMENTS
    and prints before + added = after for each cell. Add `--dry-run` to preview
    without writing.
 
+4. After applying, offer to send the updated credit email to just the payers:
+   ```
+   node footy-credit.mjs mon payments notify
+   ```
+   lists, per day, the payments applied since that day's last group credit email
+   and who would get it (anyone without an address in `players.<day>.json` is
+   named and skipped). It sends nothing. Only with John's yes:
+   `node footy-credit.mjs mon payments notify --send`. That sends the normal full
+   credit email for each day, rebuilt from the sheet, with subject
+   "mon credit (updated)" / "fri credit (updated)", to John with the payers in Bcc.
+   Someone who paid for both days gets both.
+
 Notes: Friday money should really be paid to Patrick (Paul organises, Patrick
 collects). References `FRI`, `MON` or `FRI 20 MON 30` split a payment; no reference
-means Monday. The Starling token, handled-payment state and learned payer names are in
+means the payer's only learned day, else Monday. Every apply records the bank
+name against the player and day in `~/.config/footy/payers.json`, so known payers
+match directly next time. The Starling token, handled-payment state and learned payer names are in
 `~/.config/footy/`, never in the repo; don't print the token.

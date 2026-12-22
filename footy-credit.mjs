@@ -1483,6 +1483,7 @@ const signedPounds = minor => (minor < 0 ? '-' : '') + pounds(Math.abs(minor));
 async function payments(args) {
   if (args[0] === 'apply') return paymentsApply(args.slice(1));
   if (args[0] === 'ignore') return paymentsMark(args.slice(1), 'ignored');
+  if (args[0] === 'notify') return paymentsNotify(args.slice(1));
   const showAll = args.includes('--all');
   const days = args.includes('--days') ? Number(args[args.indexOf('--days') + 1]) : null;
 
@@ -1530,7 +1531,11 @@ async function payments(args) {
     const n = i + 1;
     const minor = f.amount.minorUnits;
     const ref = f.reference || '';
-    const parts = parseReference(ref) || [{ day: 'mon', minor: null }];
+    // No day in the reference: a payer learned for one day only pays for that day;
+    // otherwise assume Monday.
+    const knownDays = Object.keys(learned[normName(f.counterPartyName)] || {});
+    const defaultDay = knownDays.length === 1 ? knownDays[0] : 'mon';
+    const parts = parseReference(ref) || [{ day: defaultDay, minor: null }];
     const explicit = !!parseReference(ref);
     const known = parts.filter(p => p.minor != null).reduce((s, p) => s + p.minor, 0);
     const open = parts.filter(p => p.minor == null);
@@ -1551,7 +1556,9 @@ async function payments(args) {
       if (m.rows.length === 1 && p.minor != null) allocs.push({ day: p.day, row: m.rows[0], minor: p.minor });
     });
     const flags = [];
-    if (!explicit) flags.push('no FRI/MON reference: assumed Monday, could be something else');
+    if (!explicit) flags.push(knownDays.length === 1
+      ? `no FRI/MON reference: ${defaultDay === 'fri' ? 'Friday' : 'Monday'}, the only day this payer has paid for`
+      : 'no FRI/MON reference: assumed Monday, could be something else');
     if (!splitOk) flags.push(`split doesn't add up to ${pounds(minor)}`);
     const friIn = allocs.filter(a => a.day === 'fri' && a.row !== johnRow).reduce((s, a) => s + a.minor, 0);
     if (friIn) flags.push(`Friday money: apply also takes ${pounds(friIn)} off John (Fri row ${johnRow}) to settle with Patrick`);
@@ -1665,6 +1672,83 @@ async function paymentsApply(spec) {
   console.log(`Applied ${plan.length} payment(s).`);
 }
 
+// `payments notify` sends the normal credit email for each day, rebuilt from the
+// sheet, to just the players whose payments were applied after that day's last
+// group credit email. Lists only, unless --send. Addresses come from
+// players.<day>.json; the name there must match the sheet's name for that row.
+async function lastGroupEmail(mode) {
+  const { groupEmail, emailSubject } = CONFIG[mode];
+  const q = encodeURIComponent(`in:sent to:${groupEmail} subject:"${emailSubject}"`);
+  const l = await gFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages?q=${q}&maxResults=5`);
+  let latest = null;
+  for (const { id } of l.messages || []) {
+    const m = await gFetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=metadata&metadataHeaders=Subject`);
+    const subj = m.payload?.headers?.find(h => h.name === 'Subject')?.value || '';
+    if (subj.trim().toLowerCase() !== emailSubject) continue;   // not PREVIEW / updated
+    const at = new Date(Number(m.internalDate));
+    if (!latest || at > latest) latest = at;
+  }
+  return latest;
+}
+
+async function paymentsNotify(args) {
+  const send = args.includes('--send');
+  const state = readJson(PAY_STATE, { handled: {} });
+  let any = false;
+  const sent = [];
+  for (const day of ['mon', 'fri']) {
+    const since = await lastGroupEmail(day);
+    const items = Object.entries(state.handled).filter(([, h]) => h.status === 'applied'
+      && !h.notified?.[day] && h.allocs?.some(a => a.day === day)
+      && (!since || new Date(h.marked) > since));
+    if (!items.length) continue;
+    any = true;
+
+    const sheet = new Map((await sheetPlayers(day)).map(p => [p.row, p.name]));
+    const book = new Map(loadPlayers(day).map(p => [p.row, p]));
+    const johnRow = day === 'fri' ? await johnFriRow() : 12;
+    const to = new Map(), missing = [];
+    for (const [, h] of items) for (const a of h.allocs.filter(a => a.day === day && a.row !== johnRow)) {
+      const name = sheet.get(a.row) || `row ${a.row}`;
+      const p = book.get(a.row);
+      const email = p && normName(p.name) === normName(name.replace(/\s*\([^)]*\)\s*$/, ''))
+        ? p.aliases.find(x => x.includes('@')) : null;
+      const line = `${name} (row ${a.row}): ${pounds(a.minor)} from "${h.payer}" on ${fmtTime(new Date(h.at))}`;
+      if (email) to.set(email, [...(to.get(email) || []), line]); else missing.push(line);
+    }
+
+    await readHeaders(day);
+    const sess = await readSessions(day);
+    buildEmail(day);
+    console.log(`\n${day === 'mon' ? 'Mon' : 'Fri'} credit (${sess.date1} / ${sess.date2}), payments applied since the group email of ${since ? fmtTime(since) : '(none found)'}:`);
+    for (const [email, lines] of to) lines.forEach(l => console.log(`  ${l}  -> ${email}`));
+    missing.forEach(l => console.log(`  ${l}  -> NO EMAIL in players.${day}.json; not sent`));
+    if (!send || !to.size) continue;
+
+    const html = loadState()[day].emailHtml;
+    const { emailSubject } = CONFIG[day];
+    const raw = [
+      `To: ${CONFIG.previewEmail}`,
+      `Bcc: ${[...to.keys()].join(', ')}`,
+      `Subject: ${emailSubject} (updated)`,
+      'Content-Type: text/html; charset=UTF-8',
+      '',
+      html,
+    ].join('\r\n');
+    const result = await gFetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw: base64Encode(raw) }),
+    });
+    console.log(`  Sent "${emailSubject} (updated)" to ${CONFIG.previewEmail}, Bcc ${to.size} payer(s) — Message ID: ${result.id}`);
+    const now = new Date().toISOString();
+    items.forEach(([uid]) => { state.handled[uid].notified = { ...state.handled[uid].notified, [day]: now }; });
+    sent.push(day);
+  }
+  if (!any) console.log('No applied payments since the last group credit emails; nothing to send.');
+  else if (!send) console.log('\nNothing sent. To send: node footy-credit.mjs mon payments notify --send');
+  if (sent.length) writeJson(PAY_STATE, state);
+}
+
 const [,, mode, command, ...args] = process.argv;
 
 // Mode-less commands handled first.
@@ -1691,7 +1775,7 @@ if (!mode || !command) {
   console.log('          write-played <r:v,...>, hide-old, read-sessions,');
   console.log('          build-email, send-preview, send-email, run-all <r:v,...>,');
   console.log('          pick [--cutoff "YYYY-MM-DD HH:MM"] [--no-save], pick-report (mon only)');
-  console.log('          payments [--days N] [--all] | payments apply <n,...|n=day:row:amount> [--dry-run] | payments ignore <n,...>');
+  console.log('          payments [--days N] [--all] | payments apply <n,...|n=day:row:amount> [--dry-run] | payments ignore <n,...> | payments notify [--send]');
   process.exit(1);
 }
 

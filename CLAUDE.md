@@ -35,6 +35,9 @@ sends the preview to thejgs@gmail.com and then the real email. No confirmation n
   nothing. John charges guests manually, except:
 - **Bobby:** guest on both days, and Michael Scott always pays for him. When Bobby is
   on the list, write `2` for Michael (fri row 20, mon row 17) and skip Bobby.
+- **Michael M** (Friday): guest, and Ciaran McAleer always pays for him. When Michael M
+  is on the list, write `2` for Ciaran (fri row 13) and skip Michael M. He is not
+  Michael Scott.
 - **"Guesty"** = Neil Guest (fri row 39). Regular player, NOT a guest.
 - **Guy Fisher** is fri row 41, a regular added below the original 10-40 block. The
   script ranges read through row 42 to include him.

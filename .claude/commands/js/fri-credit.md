@@ -36,6 +36,8 @@ Steps:
    - Guy Fisher is row 41. A regular.
    - Michael Scott is row 20. He always pays for guest Bobby: if Bobby is on the
      list, write `20:2` and skip Bobby.
+   - "Michael M" is a guest, not Michael Scott. Ciaran McAleer (row 13) always
+     pays for him: if Michael M is on the list, write `13:2` and skip Michael M.
 
 4. Find this week's sign-up thread:
    ```
